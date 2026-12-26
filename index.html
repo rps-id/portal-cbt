@@ -2184,7 +2184,7 @@ async function submitSoalForm(again) {
     else { obj.createdAt = Date.now(); newId = await DB.add('soal', obj); }
   } catch (err) {
     console.error(err); showLoading(false);
-    return customAlert('Gagal menyimpan soal. Coba lagi.');
+    return customAlert('Gagal menyimpan soal. Penyebab: ' + (err.code || '') + ' ' + (err.message || err));
   }
   showLoading(false);
   lastSoalTopikId = obj.topikId;
