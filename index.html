@@ -114,9 +114,18 @@
     .kat-chip input { margin: 0; }
     .kat-chip:has(input:checked) { border-color: var(--primary); background: #e0f2fe; color: var(--primary-dark); }
 
-    .jodoh-row { display: grid; grid-template-columns: minmax(0,1fr) 18px minmax(0,1fr); gap: 6px; align-items: start; margin-bottom: 14px; }
-    .jodoh-row textarea, .jodoh-row select, .jodoh-row input[type=file], .jodoh-row input[type=text] { width: 100%; min-width: 0; }
+    .jodoh-row { display: grid; grid-template-columns: minmax(0,1fr) 18px minmax(0,1fr); gap: 6px; align-items: start; margin-bottom: 8px; }
+    .jodoh-row textarea, .jodoh-row input[type=file], .jodoh-row input[type=text] { width: 100%; min-width: 0; }
     .jodoh-mid { text-align: center; padding-top: 8px; color: var(--text-muted); }
+    .jodoh-row div[style*="display:flex"] { flex-direction: column; align-items: stretch !important; }
+    .jodoh-pair { border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 10px; margin-bottom: 12px; }
+    .jodoh-board { position: relative; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); column-gap: 48px; }
+    .jodoh-col { display: flex; flex-direction: column; gap: 12px; justify-content: space-around; }
+    .jodoh-card { position: relative; min-height: 48px; padding: 10px; border: 2px solid #cbd5e1; border-radius: 8px; cursor: pointer; font-size: 0.9rem; overflow-wrap: anywhere; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 6px; }
+    .jodoh-card img { max-width: 100%; max-height: 110px; border-radius: 4px; }
+    .jodoh-card.picked { border-style: dashed; border-color: var(--primary); background: #e0f2fe; }
+    .jodoh-zoom { border: none; background: transparent; cursor: pointer; font-size: 0.75rem; }
+    .jodoh-board svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
     .loading-overlay { position: fixed; top:0; left:0; width:100%; height:100%; background: rgba(255,255,255,0.7); z-index: 10000; display:none; justify-content:center; align-items:center; font-weight:600; color: var(--primary); }
 
@@ -652,28 +661,36 @@ function bySoalOrder(a, b) {
    Bobot soal: otomatis (PG=1, Kompleks=2, Kategori=2) atau diisi manual oleh admin.
    Nilai akhir = (total bobot x perolehan) / total bobot x 100  -> maksimal selalu 100 poin.
    ========================================================= */
-const TIPE_LABEL = { pg: 'Pilihan Ganda', mcma: 'PG Kompleks (centang)', kategori: 'Kategori (Benar/Salah, dll.)', jodoh: 'Menjodohkan' };
+const TIPE_LABEL = { pg: 'Pilihan Ganda', mcma: 'PG Kompleks (centang)', jodoh: 'Menjodohkan' };
 const TIPE_SHORT = { pg: 'PG', mcma: 'Kompleks', kategori: 'Kategori', jodoh: 'Jodoh' };
 
 function defaultBobot(tipe) { return tipe === 'mcma' ? 2 : (tipe === 'kategori' || tipe === 'jodoh' ? 2 : 1); }
 function bobotEfektif(s) { const b = parseFloat(s.bobot); return b > 0 ? b : defaultBobot(s.tipe || 'pg'); }
 
 // Ubah dokumen soal (Firestore) menjadi soal siap-ujian (disimpan juga di progress siswa)
+// Seragamkan isi satu sisi pasangan (mendukung data lama yang hanya berupa teks)
+function sisi(v) {
+  return typeof v === 'string' ? { txt: v, img: '' } : { txt: (v && (v.txt ?? v.teks)) || '', img: (v && v.img) || '' };
+}
+const kunciSisi = v => { const x = sisi(v); return x.txt + '\u0001' + x.img; };
+const labelSisi = v => { const x = sisi(v); return x.txt || (x.img ? '(gambar)' : '(kosong)'); };
+
 function buildRuntimeQuestion(s, acakOpsi) {
   const tipe = s.tipe || 'pg';
   const base = { id: s._id, tipe, teks: s.teks, imgUrl: s.imgUrl || '', w: bobotEfektif(s), mode: s.mode || 'parsial' };
   if (tipe === 'jodoh') {
-    // Pasangan ke-i = opsi[i] dan pilihan[i]. Daftar jawaban SELALU diacak untuk siswa.
-    const choices = [...new Set(s.pilihan || [])];
-    const asli = choices.join('\u0001');
-    for (let i = choices.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [choices[i], choices[j]] = [choices[j], choices[i]];
-    }
-    if (choices.length > 1 && choices.join('\u0001') === asli) choices.push(choices.shift());
-    let items = (s.opsi || []).map((o, i) => ({ txt: o.teks || '', img: o.img || '', correct: choices.indexOf((s.pilihan || [])[i]) }));
-    if (acakOpsi) items = items.sort(() => Math.random() - 0.5);
-    return { ...base, choices, items };
+    // Pasangan ke-i = opsi[i] dan pilihan[i]. Sisi kiri dan kanan SELALU diacak sendiri-sendiri.
+    const kocok = arr => {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    };
+    const kanan = kocok((s.pilihan || []).map((p, i) => ({ ...sisi(p), asal: i })));
+    const items = kocok((s.opsi || []).map((o, i) => ({ ...sisi(o), correct: kanan.findIndex(k => k.asal === i) })));
+    if (items.length > 1 && items.every((it, i) => it.correct === i)) items.push(items.shift());
+    return { ...base, choices: kanan.map(({ txt, img }) => ({ txt, img })), items };
   }
   if (tipe === 'kategori') {
     let items = (s.opsi || []).map((o, i) => ({
@@ -715,7 +732,14 @@ function questionFraction(q, a) {
     if (q.mode === 'ketat') return (right === keySet.length && wrong === 0) ? 1 : 0;
     return Math.max(0, (right - wrong) / keySet.length);
   }
-  if (t === 'kategori' || t === 'jodoh') {
+  if (t === 'jodoh') {
+    const n = q.items.length; if (!n) return 0;
+    // Dibandingkan isinya, supaya dua jawaban yang isinya sama boleh tertukar
+    const ok = q.items.filter((it, i) => a[i] !== undefined && kunciSisi(q.choices[a[i]]) === kunciSisi(q.choices[it.correct])).length;
+    if (q.mode === 'ketat') return ok === n ? 1 : 0;
+    return ok / n;
+  }
+  if (t === 'kategori') {
     const n = q.items.length; if (!n) return 0;
     let ok = 0;
     q.items.forEach((it, i) => { if (a[i] !== undefined && Number(a[i]) === Number(it.correct)) ok++; });
@@ -743,12 +767,14 @@ function formatAnswer(q, a) {
   const t = q.tipe || 'pg';
   if (t === 'pg') return q.options[a].txt;
   if (t === 'mcma') return a.map(i => '• ' + (q.options[i] ? q.options[i].txt : '?')).join('\n');
+  if (t === 'jodoh') return q.items.map((it, i) => `${i + 1}. ${labelSisi(it)} → ${a[i] !== undefined ? labelSisi(q.choices[a[i]]) : '(kosong)'}`).join('\n');
   return q.items.map((it, i) => `${i + 1}. ${it.txt} → ${a[i] !== undefined ? q.choices[a[i]] : '(kosong)'}`).join('\n');
 }
 function formatKey(q) {
   const t = q.tipe || 'pg';
   if (t === 'pg') { const k = q.options.find(o => o.isCorrect); return k ? k.txt : '-'; }
   if (t === 'mcma') return q.options.filter(o => o.isCorrect).map(o => '• ' + o.txt).join('\n') || '-';
+  if (t === 'jodoh') return q.items.map((it, i) => `${i + 1}. ${labelSisi(it)} → ${labelSisi(q.choices[it.correct])}`).join('\n');
   return q.items.map((it, i) => `${i + 1}. ${it.txt} → ${q.choices[it.correct]}`).join('\n');
 }
 
@@ -1038,11 +1064,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (document.getElementById('filter-soal-topik')) document.getElementById('filter-soal-topik').onchange = () => renderSoal();
   if (document.getElementById('btn-dl-tpl-soal')) document.getElementById('btn-dl-tpl-soal').onclick = () => {
     const ws = XLSX.utils.aoa_to_sheet([
-      ["Nama Topik (persis)", "Teks Soal", "URL Gambar Soal", "Opsi A", "Opsi B", "Opsi C", "Opsi D", "Opsi E", "Kunci", "Gambar A (URL)", "Gambar B (URL)", "Gambar C (URL)", "Gambar D (URL)", "Gambar E (URL)", "Tipe (PG / KOMPLEKS / KATEGORI / MENJODOHKAN)", "Bobot (opsional)", "Mode (PARSIAL / KETAT)", "Pilihan Kategori (pisah koma)"],
-      ["Makanan Khas Daerah", "Bumbu dasar merah?", "", "Cabai", "Kunyit", "Kecap", "Gula", "", "A", "", "", "", "", "", "PG", "", "", ""],
-      ["Makanan Khas Daerah", "Pilih SEMUA bumbu yang termasuk bumbu dasar merah:", "", "Cabai merah", "Bawang merah", "Kunyit", "Jahe", "", "A,B", "", "", "", "", "", "KOMPLEKS", "", "PARSIAL", ""],
-      ["Makanan Khas Daerah", "Tentukan pernyataan berikut Benar atau Salah:", "", "Pelecing kangkung berasal dari Lombok", "Rendang berasal dari Bali", "Gudeg berasal dari Yogyakarta", "", "", "Benar,Salah,Benar", "", "", "", "", "", "KATEGORI", "", "PARSIAL", "Benar,Salah"],
-      ["Makanan Khas Daerah", "Jodohkan makanan dengan daerah asalnya:", "", "Rendang | Sumatra Barat", "Gudeg | Yogyakarta", "Pempek | Palembang", "", "", "", "", "", "", "", "", "MENJODOHKAN", "", "PARSIAL", ""]
+      ["Nama Topik (persis)", "Teks Soal", "URL Gambar Soal", "Opsi A", "Opsi B", "Opsi C", "Opsi D", "Opsi E", "Kunci", "Gambar A (URL)", "Gambar B (URL)", "Gambar C (URL)", "Gambar D (URL)", "Gambar E (URL)", "Tipe (PG / KOMPLEKS / MENJODOHKAN)", "Bobot (opsional)", "Mode (PARSIAL / KETAT)"],
+      ["Makanan Khas Daerah", "Bumbu dasar merah?", "", "Cabai", "Kunyit", "Kecap", "Gula", "", "A", "", "", "", "", "", "PG", "", ""],
+      ["Makanan Khas Daerah", "Pilih SEMUA bumbu yang termasuk bumbu dasar merah:", "", "Cabai merah", "Bawang merah", "Kunyit", "Jahe", "", "A,B", "", "", "", "", "", "KOMPLEKS", "", "PARSIAL"],
+      ["Makanan Khas Daerah", "Jodohkan makanan dengan daerah asalnya:", "", "Rendang | Sumatra Barat", "Gudeg | Yogyakarta", "Pempek | Palembang", "", "", "", "", "", "", "", "", "MENJODOHKAN", "", "PARSIAL"]
     ]);
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Template_Soal"); XLSX.writeFile(wb, "Template_Soal.xlsx");
   };
@@ -1424,15 +1449,18 @@ function renderQuizQuestion() {
       </label>`).join('');
   } else if (tipe === 'jodoh') {
     const sel = a || {};
-    html = `<p class="soal-hint">🔗 Pilih pasangan yang tepat untuk <b>setiap</b> nomor.</p>` + q.items.map((it, i) => `
-      <div class="jodoh-row">
-        <div><b>${i + 1}.</b> ${nl2br(it.txt)}${it.img ? `<br>${imgTag(it.img, 100, 'margin-top:6px;')}` : ''}</div>
-        <div class="jodoh-mid">—</div>
-        <select onchange="setJodoh(${i}, this.value)">
-          <option value="">Pilih jawaban</option>
-          ${q.choices.map((c, ci) => `<option value="${ci}" ${String(sel[i]) === String(ci) ? 'selected' : ''}>${escHtml(c)}</option>`).join('')}
-        </select>
-      </div>`).join('');
+    const kartu = (v, side, i) => {
+      const x = sisi(v);
+      return `<div class="jodoh-card" role="button" tabindex="0" data-side="${side}" data-i="${i}" onclick="pilihJodoh('${side}', ${i})" onkeydown="if(event.key==='Enter')this.click()">
+        ${x.txt ? `<span>${nl2br(x.txt)}</span>` : ''}${x.img ? `<img src="${escHtml(x.img)}" alt="gambar pasangan"><button type="button" class="jodoh-zoom" onclick="openImageLightbox(this.previousElementSibling.src, event)">🔍 Perbesar</button>` : ''}
+      </div>`;
+    };
+    html = `<p class="soal-hint">🔗 Ketuk satu kotak, lalu ketuk pasangannya di sisi seberang. Untuk melepas garis, ketuk kotak yang tersambung.</p>
+      <div class="jodoh-board" id="jodoh-board">
+        <div class="jodoh-col">${q.items.map((it, i) => kartu(it, 'L', i)).join('')}</div>
+        <div class="jodoh-col">${q.choices.map((c, i) => kartu(c, 'R', i)).join('')}</div>
+        <svg></svg>
+      </div>`;
   } else {
     const sel = (a && typeof a === 'object' && !Array.isArray(a)) ? a : {};
     html = `<p class="soal-hint">📝 Tentukan jawaban untuk <b>setiap</b> pernyataan di bawah ini.</p>` + q.items.map((it, i) => `
@@ -1445,6 +1473,12 @@ function renderQuizQuestion() {
       </div>`).join('');
   }
   document.getElementById('options-container').innerHTML = html;
+  jodohPick = null;
+  if (jodohObserver) jodohObserver.disconnect();
+  if (tipe === 'jodoh') {
+    jodohObserver = new ResizeObserver(gambarGaris); // ikut menyesuaikan saat gambar termuat / layar diputar
+    jodohObserver.observe(document.getElementById('jodoh-board'));
+  }
 
   document.getElementById('btn-prev-soal').style.visibility = currentQuestionIndex === 0 ? 'hidden' : 'visible';
   document.getElementById('btn-next-soal').style.visibility = currentQuestionIndex === currentQuestions.length - 1 ? 'hidden' : 'visible';
@@ -1472,11 +1506,51 @@ function setKategori(itemIdx, choiceIdx) {
   afterAnswerChange();
 }
 
-function setJodoh(itemIdx, val) {
+let jodohPick = null;      // kotak yang sedang dipilih: { side, i }
+let jodohObserver = null;
+
+function pilihJodoh(side, i) {
   const cur = { ...(studentAnswers[currentQuestionIndex] || {}) };
-  if (val === '') delete cur[itemIdx]; else cur[itemIdx] = Number(val);
+  const kiriDari = r => Object.keys(cur).find(k => cur[k] === r);
+  if (jodohPick && jodohPick.side !== side) {          // sambungkan kiri <-> kanan
+    const l = side === 'L' ? i : jodohPick.i;
+    const r = side === 'R' ? i : jodohPick.i;
+    const lama = kiriDari(r);
+    if (lama !== undefined) delete cur[lama];           // satu jawaban hanya untuk satu garis
+    cur[l] = r;
+    jodohPick = null;
+  } else if (jodohPick && jodohPick.i === i) {
+    jodohPick = null;                                   // batal pilih
+  } else {                                              // sisi yang sama tidak bisa disambung
+    const l = side === 'L' ? (cur[i] !== undefined ? i : undefined) : kiriDari(i);
+    if (l !== undefined) delete cur[l];
+    jodohPick = { side, i };
+  }
   if (Object.keys(cur).length) studentAnswers[currentQuestionIndex] = cur; else delete studentAnswers[currentQuestionIndex];
+  gambarGaris();
   afterAnswerChange();
+}
+
+function gambarGaris() {
+  const board = document.getElementById('jodoh-board');
+  if (!board) return;
+  const box = board.getBoundingClientRect();
+  const warna = ['#0284c7', '#16a34a', '#d97706', '#9333ea', '#dc2626', '#0d9488', '#db2777', '#4f46e5'];
+  const kartu = (side, i) => board.querySelector(`[data-side="${side}"][data-i="${i}"]`);
+  board.querySelectorAll('.jodoh-card').forEach(c => {
+    c.style.borderColor = '';
+    c.classList.toggle('picked', !!jodohPick && c.dataset.side === jodohPick.side && Number(c.dataset.i) === jodohPick.i);
+  });
+  board.querySelector('svg').innerHTML = Object.entries(studentAnswers[currentQuestionIndex] || {}).map(([l, r]) => {
+    const a = kartu('L', l), b = kartu('R', r);
+    if (!a || !b) return '';
+    const col = warna[l % warna.length];
+    a.style.borderColor = b.style.borderColor = col;
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    const x1 = ra.right - box.left, y1 = ra.top + ra.height / 2 - box.top;
+    const x2 = rb.left - box.left, y2 = rb.top + rb.height / 2 - box.top;
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="3"/><circle cx="${x1}" cy="${y1}" r="5" fill="${col}"/><circle cx="${x2}" cy="${y2}" r="5" fill="${col}"/>`;
+  }).join('');
 }
 
 async function finishQuiz() {
@@ -1822,16 +1896,16 @@ function draftFromSoal(s) {
     tipe, renderedTipe: null, topikId: s.topikId, teks: s.teks || '', imgUrl: s.imgUrl || '',
     bobot: (s.bobot > 0) ? s.bobot : '', mode: s.mode || 'parsial',
     opsi: normalizeOpsiArr([]), kunciPg: 0, kunciMcma: [],
-    pilihan: 'Benar, Salah', items: [{ teks: '', img: '', correct: 0 }, { teks: '', img: '', correct: 0 }]
+    items: [1, 2, 3].map(() => ({ teks: '', img: '', pasTeks: '', pasImg: '' }))
   };
-  if (tipe === 'jodoh') {
-    d.items = (s.opsi || []).map((o, i) => ({ teks: o.teks || '', img: o.img || '', correct: 0, pasangan: (s.pilihan || [])[i] || '' }));
-    while (d.items.length < 3) d.items.push({ teks: '', img: '', correct: 0, pasangan: '' });
-  } else if (tipe === 'kategori') {
-    d.pilihan = ((s.pilihan && s.pilihan.length) ? s.pilihan : ['Benar', 'Salah']).join(', ');
-    if ((s.opsi || []).length) d.items = s.opsi.map((o, i) => ({
-      teks: typeof o === 'string' ? o : (o.teks || ''), img: typeof o === 'string' ? '' : (o.img || ''), correct: (s.kunci || [])[i] ?? 0
-    }));
+  if (tipe === 'jodoh' || tipe === 'kategori') {
+    // soal kategori lama yang diedit otomatis menjadi menjodohkan
+    d.tipe = 'jodoh';
+    d.items = (s.opsi || []).map((o, i) => {
+      const l = sisi(o), r = sisi(tipe === 'jodoh' ? (s.pilihan || [])[i] : (s.pilihan || [])[(s.kunci || [])[i]]);
+      return { teks: l.txt, img: l.img, pasTeks: r.txt, pasImg: r.img };
+    });
+    while (d.items.length < 3) d.items.push({ teks: '', img: '', pasTeks: '', pasImg: '' });
   } else if (s.opsi) {
     d.opsi = normalizeOpsiArr(s.opsi);
     if (tipe === 'mcma') d.kunciMcma = Array.isArray(s.kunci) ? s.kunci.slice() : [];
@@ -1901,10 +1975,7 @@ function collectSoalDraft() {
     if (rt === 'pg') d.kunciPg = parseInt(g('s-kunci').value);
     else d.kunciMcma = [0,1,2,3,4].filter(i => g('s-kchk' + i).checked);
   } else if (rt === 'jodoh') {
-    d.items = d.items.map((it, i) => ({ ...it, teks: g('j-teks-' + i).value, img: g('j-img-' + i).value, pasangan: g('j-pas-' + i).value }));
-  } else if (rt === 'kategori') {
-    d.pilihan = g('k-pilihan').value;
-    d.items = d.items.map((it, i) => ({ ...it, teks: g('k-teks-' + i).value, img: g('k-img-' + i).value, correct: parseInt(g('k-correct-' + i).value) || 0 }));
+    d.items = d.items.map((_, i) => ({ teks: g('j-teks-' + i).value, img: g('j-img-' + i).value, pasTeks: g('j-pteks-' + i).value, pasImg: g('j-pimg-' + i).value }));
   }
 }
 
@@ -1928,37 +1999,23 @@ function renderSoalTypeBlock() {
       html += `<div class="form-group"><label>Kunci Jawaban Benar (centang semua yang benar)</label><div style="display:flex; gap:14px; flex-wrap:wrap;">${[0,1,2,3,4].map(i => `<label style="font-weight:500; display:inline-flex; gap:5px; align-items:center; margin:0;"><input type="checkbox" id="s-kchk${i}" ${d.kunciMcma.includes(i) ? 'checked' : ''}> ${String.fromCharCode(65 + i)}</label>`).join('')}</div></div>`;
     }
   } else if (t === 'jodoh') {
-    html += `<p class="soal-hint">🔗 Isi soal di kiri dan jawaban yang benar tepat di sebelah kanannya. Jawaban otomatis diacak saat siswa mengerjakan.</p>`;
+    html += `<p class="soal-hint">🔗 Setiap pasangan adalah jawaban yang benar (kiri — kanan). Tiap sisi bisa diisi tulisan, gambar, atau link gambar. Saat ujian, urutan kiri dan kanan diacak.</p>`;
+    const kolom = (i, idT, idG, teks, img, nama) => `
+      <div>
+        <textarea id="${idT}-${i}" rows="2" placeholder="Tulisan sisi ${nama}">${escHtml(teks)}</textarea>
+        ${imageFieldRow(idG + '-' + i, idG + '-preview-' + i, idG + '-file-' + i, 350, 'link gambar / Ctrl+V', img)}
+      </div>`;
     html += d.items.map((it, i) => `
-      <div class="jodoh-row">
-        <div>
-          <label>Soal ${i + 1}</label>
-          <textarea id="j-teks-${i}" rows="2">${escHtml(it.teks)}</textarea>
-          ${imageFieldRow('j-img-' + i, 'j-img-preview-' + i, 'j-file-' + i, 350, 'link / Ctrl+V', it.img)}
-        </div>
-        <div class="jodoh-mid">—</div>
-        <div>
-          <label>Jawaban ${i + 1}</label>
-          <textarea id="j-pas-${i}" rows="2">${escHtml(it.pasangan || '')}</textarea>
-          ${d.items.length > 2 ? `<button type="button" class="btn btn-danger btn-sm" onclick="removeKategoriItem(${i})">✕ Hapus</button>` : ''}
+      <div class="jodoh-pair">
+        <label style="display:flex; justify-content:space-between; align-items:center;">Pasangan ${i + 1}
+          ${d.items.length > 2 ? `<button type="button" class="btn btn-danger btn-sm" onclick="removeKategoriItem(${i})">✕ Hapus</button>` : ''}</label>
+        <div class="jodoh-row">
+          ${kolom(i, 'j-teks', 'j-img', it.teks, it.img, 'kiri')}
+          <div class="jodoh-mid">—</div>
+          ${kolom(i, 'j-pteks', 'j-pimg', it.pasTeks, it.pasImg, 'kanan')}
         </div>
       </div>`).join('');
     html += `<button type="button" class="btn btn-outline btn-sm" style="margin-bottom:15px;" onclick="addKategoriItem()">+ Tambah Pasangan</button>`;
-  } else {
-    const choices = parsePilihan(d.pilihan);
-    const useChoices = choices.length >= 2 ? choices : ['Benar', 'Salah'];
-    html += `<p class="soal-hint">📝 <b>Kategori / Menjodohkan</b>: setiap pernyataan dijawab siswa dengan salah satu pilihan di bawah (mis. Benar/Salah, Sesuai/Tidak sesuai, atau daftar tokoh/istilah untuk dijodohkan).</p>
-      <div class="form-group"><label>Pilihan Jawaban (pisahkan dengan koma)</label><input type="text" id="k-pilihan" value="${escHtml(d.pilihan)}" onchange="onKategoriPilihanChange()"></div>`;
-    html += d.items.map((it, i) => `
-      <div class="kat-row">
-        <label style="display:flex; justify-content:space-between; align-items:center;">Pernyataan ${i + 1}
-          ${d.items.length > 2 ? `<button type="button" class="btn btn-danger btn-sm" onclick="removeKategoriItem(${i})">✕ Hapus</button>` : ''}</label>
-        <textarea id="k-teks-${i}" rows="2">${escHtml(it.teks)}</textarea>
-        ${imageFieldRow('k-img-' + i, 'k-img-preview-' + i, 'k-file-' + i, 350, 'gambar (opsional): link / Ctrl+V', it.img)}
-        <label style="margin-top:8px;">Jawaban yang benar</label>
-        <select id="k-correct-${i}">${useChoices.map((c, ci) => `<option value="${ci}" ${Math.min(it.correct, useChoices.length - 1) === ci ? 'selected' : ''}>${escHtml(c)}</option>`).join('')}</select>
-      </div>`).join('');
-    html += `<button type="button" class="btn btn-outline btn-sm" style="margin-bottom:15px;" onclick="addKategoriItem()">+ Tambah Pernyataan</button>`;
   }
   if (t !== 'pg') {
     html += `<div class="form-group"><label>Cara Penilaian</label><select id="s-mode">
@@ -1977,8 +2034,7 @@ function onSoalTipeChange() {
   renderSoalTypeBlock();
   document.getElementById('s-bobot').placeholder = `otomatis (${defaultBobot(nt)})`;
 }
-function onKategoriPilihanChange() { collectSoalDraft(); renderSoalTypeBlock(); }
-function addKategoriItem() { collectSoalDraft(); soalDraft.items.push({ teks: '', img: '', correct: 0 }); renderSoalTypeBlock(); }
+function addKategoriItem() { collectSoalDraft(); soalDraft.items.push({ teks: '', img: '', pasTeks: '', pasImg: '' }); renderSoalTypeBlock(); }
 function removeKategoriItem(i) { collectSoalDraft(); if (soalDraft.items.length > 2) soalDraft.items.splice(i, 1); renderSoalTypeBlock(); }
 
 async function showSoalForm(soalId = null, preset = null) {
@@ -2023,7 +2079,7 @@ async function showSoalForm(soalId = null, preset = null) {
       <div class="form-group">
         <label>Bobot Soal (opsional)</label>
         <input type="number" step="0.1" min="0" id="s-bobot" value="${d.bobot}" placeholder="otomatis (${defaultBobot(d.tipe)})">
-        <small style="color:var(--text-muted);">Kosongkan = otomatis (PG 1, Kompleks 2, Kategori 2, Menjodohkan 2). Nilai akhir tetap dinormalisasi ke skala ujian (default 100).</small>
+        <small style="color:var(--text-muted);">Kosongkan = otomatis (PG 1, Kompleks 2, Menjodohkan 2). Nilai akhir tetap dinormalisasi ke skala ujian (default 100).</small>
       </div>
       <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:5px;">
         <button type="submit" class="btn" style="flex:1; min-width:140px;">💾 Simpan</button>
@@ -2043,19 +2099,13 @@ async function submitSoalForm(again) {
   let opsi, kunci, pilihan = [];
 
   if (t === 'jodoh') {
-    const items = d.items.filter(it => it.teks.trim() || it.img.trim() || (it.pasangan || '').trim());
+    const kiri = it => it.teks.trim() || it.img.trim(), kanan = it => it.pasTeks.trim() || it.pasImg.trim();
+    const items = d.items.filter(it => kiri(it) || kanan(it));
     if (items.length < 2) return customAlert('Isi minimal 2 pasangan.');
-    if (items.some(it => !(it.teks.trim() || it.img.trim()) || !(it.pasangan || '').trim())) return customAlert('Ada pasangan yang belum lengkap (soal dan jawaban harus terisi).');
+    if (items.some(it => !kiri(it) || !kanan(it))) return customAlert('Ada pasangan yang belum lengkap (sisi kiri dan kanan harus terisi).');
     opsi = items.map(it => ({ teks: it.teks.trim(), img: it.img.trim() }));
-    pilihan = items.map(it => it.pasangan.trim());
+    pilihan = items.map(it => ({ teks: it.pasTeks.trim(), img: it.pasImg.trim() }));
     kunci = items.map((_, i) => i);
-  } else if (t === 'kategori') {
-    pilihan = parsePilihan(d.pilihan);
-    if (pilihan.length < 2) return customAlert('Isi minimal 2 pilihan jawaban (pisahkan dengan koma).');
-    const items = d.items.filter(it => it.teks.trim() || it.img.trim());
-    if (items.length < 2) return customAlert('Isi minimal 2 pernyataan.');
-    opsi = items.map(it => ({ teks: it.teks.trim(), img: it.img.trim() }));
-    kunci = items.map(it => Math.min(it.correct, pilihan.length - 1));
   } else {
     const has = i => d.opsi[i].teks.trim() || d.opsi[i].img.trim();
     if (![0,1,2,3].every(has)) return customAlert('Opsi A sampai D wajib diisi (teks atau gambar).');
@@ -2122,7 +2172,7 @@ async function renderSoal() {
     const poin = sumW[s.topikId] ? +(100 * bobotEfektif(s) / sumW[s.topikId]).toFixed(2) : 0;
     let opsiHtml, kunciHtml;
     if (tipe === 'jodoh') {
-      opsiHtml = (s.opsi || []).map((o, i) => `<b>${i + 1}.</b> ${nl2br(o.teks)}${o.img ? ` <img src="${escHtml(o.img)}" style="max-height:22px; vertical-align:middle;">` : ''} <span style="color:#065f46;">— ${escHtml((s.pilihan || [])[i] || '?')}</span>`).join('<br>');
+      opsiHtml = (s.opsi || []).map((o, i) => `<b>${i + 1}.</b> ${nl2br(o.teks)}${o.img ? ` <img src="${escHtml(o.img)}" style="max-height:22px; vertical-align:middle;">` : ''} <span style="color:#065f46;">— ${nl2br(sisi((s.pilihan || [])[i]).txt)}${sisi((s.pilihan || [])[i]).img ? ` <img src="${escHtml(sisi((s.pilihan || [])[i]).img)}" style="max-height:22px; vertical-align:middle;">` : ''}</span>`).join('<br>');
       kunciHtml = `<strong>${(s.opsi || []).length} pasangan</strong>`;
     } else if (tipe === 'kategori') {
       const pil = (s.pilihan && s.pilihan.length) ? s.pilihan : ['Benar', 'Salah'];
@@ -2175,7 +2225,8 @@ async function deleteSoal(soalId) { if (confirm("Hapus soal ini?")) { showLoadin
 function parseTipeCell(v) {
   const s = String(v || '').toUpperCase();
   if (/KOMPLEKS|MCMA|CENTANG|MAJEMUK/.test(s)) return 'mcma';
-  if (/KATEGORI|JODOH|BENAR|PERNYATAAN/.test(s)) return 'kategori';
+  if (/JODOH|PASANG/.test(s)) return 'jodoh';
+  if (/KATEGORI|BENAR|PERNYATAAN/.test(s)) return 'kategori';
   return 'pg';
 }
 
@@ -2197,12 +2248,9 @@ function handleUploadSoal(e) {
       const r = rows[i]; if (!r || r.length === 0) continue;
       const tInput = cell(r, 0), teks = cell(r, 1), imgUrl = cell(r, 2);
       const kunciStr = cell(r, 8);
-      let tipe = parseTipeCell(cell(r, 14));
-      // Menjodohkan format baru: kolom pilihan kosong dan sel opsi ditulis "soal | jawaban"
-      if (/JODOH/i.test(cell(r, 14)) && !cell(r, 17)) tipe = 'jodoh';
+      const tipe = parseTipeCell(cell(r, 14));
       const bobot = parseFloat(cell(r, 15));
       const mode = /KETAT/i.test(cell(r, 16)) ? 'ketat' : 'parsial';
-      const pilihanStr = cell(r, 17);
       const slots = [0,1,2,3,4].map(k => ({ teks: cell(r, 3 + k), img: cell(r, 9 + k) }));
 
       let err = [];
@@ -2211,29 +2259,21 @@ function handleUploadSoal(e) {
       if (!teks && !imgUrl) err.push('Teks kosong');
 
       let opsi = [], kunci = null, pilihan = [];
-      if (tipe === 'jodoh') {
+      if (tipe === 'kategori') {
+        err.push('Tipe Kategori sudah dihapus');
+      } else if (tipe === 'jodoh') {
+        const isi = t => /^(https?:|data:image)/i.test(t) ? { teks: '', img: t } : { teks: t, img: '' };
         const items = slots.filter(s => s.teks || s.img).map(s => {
-          const k = s.teks.lastIndexOf('|');
-          return { teks: k < 0 ? s.teks : s.teks.slice(0, k).trim(), img: s.img, pas: k < 0 ? '' : s.teks.slice(k + 1).trim() };
+          const k = s.teks.indexOf('|');
+          const l = isi((k < 0 ? s.teks : s.teks.slice(0, k)).trim());
+          if (s.img) l.img = s.img;
+          return { l, r: isi(k < 0 ? '' : s.teks.slice(k + 1).trim()) };
         });
         if (items.length < 2) err.push('Pasangan < 2');
-        if (items.some(x => !x.pas || !(x.teks || x.img))) err.push('Tulis: soal | jawaban');
-        opsi = items.map(x => ({ teks: x.teks, img: x.img }));
-        pilihan = items.map(x => x.pas);
+        if (items.some(x => !(x.l.teks || x.l.img) || !(x.r.teks || x.r.img))) err.push('Tulis: kiri | kanan');
+        opsi = items.map(x => x.l);
+        pilihan = items.map(x => x.r);
         kunci = items.map((_, i) => i);
-      } else if (tipe === 'kategori') {
-        pilihan = parsePilihan(pilihanStr || 'Benar, Salah');
-        const items = slots.filter(s => s.teks || s.img);
-        if (items.length < 2) err.push('Pernyataan < 2');
-        opsi = items.map(s => ({ teks: s.teks, img: s.img }));
-        const toks = kunciStr.split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
-        kunci = toks.map(tk => {
-          let idx = pilihan.findIndex(p => p.toLowerCase() === tk.toLowerCase());
-          if (idx < 0 && /^\d+$/.test(tk)) idx = parseInt(tk) - 1;
-          return idx;
-        });
-        if (pilihan.length < 2) err.push('Pilihan < 2');
-        if (kunci.length !== opsi.length || kunci.some(k => k < 0 || k >= pilihan.length)) err.push('Kunci tidak cocok');
       } else {
         if (![0,1,2,3].every(k => slots[k].teks || slots[k].img)) err.push('Opsi A-D wajib');
         const n = (slots[4].teks || slots[4].img) ? 5 : 4;
@@ -2249,7 +2289,7 @@ function handleUploadSoal(e) {
       }
       const isValid = err.length === 0;
       tempUploadSoal.push({ topikId: matchedTopik ? matchedTopik._id : null, tipe, teks, imgUrl, opsi, kunci, pilihan, bobot: bobot > 0 ? bobot : null, mode, isValid });
-      const opsiShow = tipe === 'jodoh' ? opsi.map((o, k) => `${o.teks || '(gambar)'} — ${pilihan[k]}`).join(' | ') : tipe === 'kategori' ? `${opsi.map(o => o.teks || '(gambar)').join(' | ')} ⇒ ${pilihan.join('/')}` : opsi.map(o => o.teks || '(gambar)').join(' | ');
+      const opsiShow = tipe === 'jodoh' ? opsi.map((o, k) => `${o.teks || '(gambar)'} — ${pilihan[k].teks || '(gambar)'}`).join(' | ') : opsi.map(o => o.teks || '(gambar)').join(' | ');
       tbody.innerHTML += `<tr><td>${i}</td><td>${escHtml(matchedTopik ? matchedTopik.nama : tInput)}</td><td>[${TIPE_SHORT[tipe]}] ${escHtml(teks)}</td><td>${escHtml(opsiShow)}</td><td>${escHtml(kunciStr)}</td><td><span class="status-badge ${isValid?'success':'danger'}">${isValid?'Valid':err.join(', ')}</span></td></tr>`;
     }
     document.getElementById('preview-soal-box').style.display = 'block';
